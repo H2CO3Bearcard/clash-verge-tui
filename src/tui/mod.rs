@@ -43,7 +43,11 @@ use crossterm::{
     terminal::{Clear, ClearType, EnterAlternateScreen, enable_raw_mode},
 };
 use futures::StreamExt as _;
-use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
+use ratatui::{
+    DefaultTerminal, Terminal,
+    backend::{ClearType as BackendClearType, CrosstermBackend},
+    buffer::{Buffer, Cell, CellDiffOption},
+};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -105,6 +109,7 @@ async fn event_loop(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
+    let mut wide = WideCells::default();
 
     let mut redraw = true;
     while app.quit.is_none() {
@@ -118,7 +123,14 @@ async fn event_loop(
         }
         if redraw {
             app.sync().await;
-            terminal.draw(|frame| app.render(frame))?;
+            if app.take_full_redraw() {
+                clear_for_redraw(terminal)?;
+                wide.clear();
+            }
+            terminal.draw(|frame| {
+                app.render(frame);
+                wide.prepare(frame.buffer_mut());
+            })?;
         }
         redraw = true;
         tokio::select! {
@@ -138,6 +150,60 @@ async fn event_loop(
         }
     }
     Ok(())
+}
+
+/// 清屏并丢弃上一帧，让下一次绘制整屏重画。
+///
+/// ratatui 默认只输出与上一帧不同的单元格。只做差量刷新时，部分终端会在上一页的
+/// 宽字符附近留下残影，所以切换页面后主动清屏，并重置上一帧。
+/// 这里不用 `Terminal::clear`，它会查询光标位置，终端不回答时会等到超时。
+fn clear_for_redraw<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    terminal.backend_mut().clear_region(BackendClearType::All)?;
+    terminal.swap_buffers();
+    Ok(())
+}
+
+/// 记住上一帧宽字符的位置，在这一帧变窄或清空时强制重写它占过的尾格。
+///
+/// ratatui 的差量刷新在宽字符被窄字符替换时通常会跳过尾格，依赖终端自己清理。
+/// 终端把旗标这类双码位序列画成两列独立字符时，尾格会残留后半个字符。
+#[derive(Default)]
+struct WideCells {
+    previous: Vec<(u16, u16, u16)>,
+}
+
+impl WideCells {
+    fn clear(&mut self) {
+        self.previous.clear();
+    }
+
+    fn prepare(&mut self, buffer: &mut Buffer) {
+        for &(x, y, width) in &self.previous {
+            let current = buffer.cell((x, y)).map_or(0, symbol_width);
+            if current < width {
+                for trailing in x + 1..x + width {
+                    if let Some(cell) = buffer.cell_mut((trailing, y)) {
+                        cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                    }
+                }
+            }
+        }
+        self.previous.clear();
+        for y in buffer.area.top()..buffer.area.bottom() {
+            for x in buffer.area.left()..buffer.area.right() {
+                if let Some(cell) = buffer.cell((x, y)) {
+                    let width = symbol_width(cell);
+                    if width > 1 {
+                        self.previous.push((x, y, width));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn symbol_width(cell: &Cell) -> u16 {
+    u16::try_from(text::width(cell.symbol())).unwrap_or(u16::MAX)
 }
 
 /// 把终端交给外部编辑器，等它退出后恢复界面。
@@ -168,4 +234,61 @@ fn resume(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
     )?;
     *terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, widgets::Paragraph};
+
+    #[test]
+    fn clearing_for_redraw_clears_the_screen_and_forces_a_full_redraw() {
+        let mut terminal = Terminal::new(TestBackend::new(10, 1)).unwrap_or_else(|never| match never {});
+        let render = |terminal: &mut Terminal<TestBackend>| {
+            let result = terminal.draw(|frame| frame.render_widget(Paragraph::new("旧页面"), frame.area()));
+            if result.is_err() {
+                panic!("绘制测试页面失败");
+            }
+        };
+
+        render(&mut terminal);
+        terminal.backend().assert_buffer_lines(["旧页面    "]);
+
+        if let Err(error) = clear_for_redraw(&mut terminal) {
+            panic!("清屏失败: {error:?}");
+        }
+        terminal.backend().assert_buffer_lines(["          "]);
+
+        render(&mut terminal);
+        terminal.backend().assert_buffer_lines(["旧页面    "]);
+    }
+
+    #[test]
+    fn a_disappearing_wide_grapheme_forces_its_trailing_cell_to_refresh() {
+        use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+
+        let mut wide = WideCells::default();
+        let area = Rect::new(0, 0, 4, 1);
+
+        let mut previous = Buffer::empty(area);
+        previous.set_string(0, 0, "🇯🇵", Style::new());
+        wide.prepare(&mut previous);
+
+        let mut next = Buffer::empty(area);
+        wide.prepare(&mut next);
+
+        let updates = previous.diff(&next);
+        assert!(updates.iter().any(|(x, y, _)| *x == 1 && *y == 0));
+
+        let mut flag = Buffer::empty(area);
+        flag.set_string(0, 0, "🇯🇵", Style::new());
+        wide.prepare(&mut flag);
+        let mut current = Buffer::empty(area);
+        current.set_string(0, 0, "中文", Style::new());
+        wide.prepare(&mut current);
+        assert_ne!(
+            current.cell((1, 0)).map(|cell| cell.diff_option),
+            Some(CellDiffOption::AlwaysUpdate)
+        );
+    }
 }

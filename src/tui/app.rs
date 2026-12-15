@@ -221,6 +221,7 @@ pub(crate) struct App {
     startup_id: Option<u64>,
     loading: Loading,
     refresh_wanted: bool,
+    full_redraw: bool,
     ticks: u64,
 }
 
@@ -257,6 +258,7 @@ impl App {
             startup_id: None,
             loading: Loading::default(),
             refresh_wanted: false,
+            full_redraw: false,
             ticks: 0,
         }
     }
@@ -381,6 +383,11 @@ impl App {
         self.edit_request.take()
     }
 
+    /// 取走整屏重绘请求。切换页面后由事件循环先清屏再绘制。
+    pub(crate) fn take_full_redraw(&mut self) -> bool {
+        std::mem::take(&mut self.full_redraw)
+    }
+
     /// 编辑器退出后的处理：内容有变化就去校验和保存。
     pub(crate) fn on_edited(&mut self, edited: Edited) {
         match edited {
@@ -404,6 +411,9 @@ impl App {
     }
 
     fn set_page(&mut self, page: Page) {
+        if self.page != page {
+            self.full_redraw = true;
+        }
         self.page = page;
         if !self.ctx.running {
             return;
