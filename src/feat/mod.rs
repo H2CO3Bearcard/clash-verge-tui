@@ -1,5 +1,6 @@
 //! 界面调用的后端操作。对应 clash-verge-rev `src-tauri/src/feat` 和 `src-tauri/src/cmd`。
 
+pub mod app_upgrade;
 pub mod clash;
 pub mod config;
 pub mod core_upgrade;

@@ -14,11 +14,12 @@ clash-verge-cli 是 Linux 终端下的 mihomo 管理界面。它把 [Clash Verge
 | 语言 | Rust，edition 2024，工具链 1.100.1 |
 | 异步运行时 | tokio 多线程运行时 |
 | 界面库 | ratatui 0.30.2，crossterm 0.29.0（`event-stream` 特性），unicode-width，qrcode 0.15.0（只用点阵，不带图片输出） |
+| 程序升级 | axoupdater 0.10.3（作为库链接进主程序，不附带单独的更新器可执行文件） |
 | 目标平台 | 只有 Linux |
 | 许可证 | GPL-3.0-only，与上游相同 |
 | 上游版本 | Clash Verge Rev 2.6.0，tauri-plugin-mihomo 0.7.1 |
 
-代码量约 2.8 万行：
+代码量约 2.9 万行：
 
 | 路径 | 行数 | 说明 |
 | --- | --- | --- |
@@ -26,10 +27,10 @@ clash-verge-cli 是 Linux 终端下的 mihomo 管理界面。它把 [Clash Verge
 | `src/config` | 3,601 | 配置状态 |
 | `src/core` | 1,754 | 内核控制 |
 | `src/enhance` | 330 | 运行时配置的生成入口 |
-| `src/feat` | 2,945 | 界面和命令行调用的用例 |
+| `src/feat` | 3,119 | 界面和命令行调用的用例 |
 | `src/utils`、`src/process`、`src/constants.rs` | 约 1,600 | 基础设施 |
-| `src/main.rs`、`src/cli.rs` | 458 | 命令行入口、单实例锁、`init` 和 `update` 子命令 |
-| `src/tui` | 9,292 | 终端界面 |
+| `src/main.rs`、`src/cli.rs` | 510 | 命令行入口、单实例锁、`init`、`update` 和 `upgrade` 子命令 |
+| `src/tui` | 9,323 | 终端界面 |
 
 ## 2. 进程模型
 
@@ -60,11 +61,12 @@ flowchart LR
 
 校验配置时，界面进程会另外运行一次 `内核 -t`。这个子进程只检查配置文件，检查完就退出，与正在运行的内核无关。
 
-另外有两种短暂存在的进程：
+另外还有几个短暂存在或独立运行的入口：
 
 - **外部编辑器**。编辑订阅文件时界面进程把终端让给编辑器，等它退出后恢复界面，见第 9.12 节。
 - **`clash-verge-cli update`**。同一个可执行文件的子命令，不进界面，更新订阅后退出，见第 8.8 节。它和界面进程靠数据目录里的锁文件互斥，见第 5.3 节。
 - **`clash-verge-cli init`**。写出默认配置，下载内核和 GeoData 后退出，见第 8.9 节。同样受锁文件约束。
+- **`clash-verge-cli upgrade`**。同一个可执行文件的子命令，升级程序自身后退出，升级时由 axoupdater 运行下载的安装脚本，见第 8.10 节。
 
 ## 3. 分层
 
@@ -74,7 +76,7 @@ flowchart LR
 ┌─────────────────────────────────────────────────────────────┐
 │ src/tui      终端界面：事件循环、页面、弹窗、实时数据流       │
 ├─────────────────────────────────────────────────────────────┤
-│ src/feat     用例：改设置、订阅操作、端口、内核升级、定时更新 │
+│ src/feat     用例：改设置、订阅、程序升级、内核升级、定时更新 │
 ├─────────────────────────────────────────────────────────────┤
 │ src/core     内核控制：生命周期、配置更新管线、校验、通知     │
 ├─────────────────────────────────────────────────────────────┤
@@ -95,7 +97,7 @@ flowchart LR
 
 界面层接触后端的地方集中在六个文件：`tui/actions.rs` 执行操作，`tui/data.rs` 读取内核数据，`tui/streams.rs` 维护实时数据流，`tui/app.rs` 读取配置快照和内核状态，`tui/forms.rs` 读取 `dns_config.yaml` 来填充 DNS 表单，`tui/external.rs` 用 `feat::profile_file` 读出要编辑的文件。页面代码（`tui/pages/`）不调用后端，只读取界面层准备好的数据。例外有两处，都是不涉及后端状态的纯函数：订阅页用 `feat::timer::next_update_time` 计算下次更新时间，设置页用 `config::lan::LanSettings::read` 把配置快照整理成局域网设置的概要。
 
-`src/cli.rs` 与 `src/tui` 平级，是另一个入口。它直接调用 `feat::subscription` 和 `CoreManager`，不经过界面层。
+`src/cli.rs` 与 `src/tui` 平级，是另一个入口。它直接调用 `feat::subscription`、`feat::app_upgrade` 和 `CoreManager`，不经过界面层。
 
 ## 4. 复用的库（`crates/`）
 
@@ -490,6 +492,7 @@ flowchart TD
 | `clash.rs` | `start_clash_core`、`stop_clash_core`、`restart_clash_core`、`change_clash_mode`、`test_delay` | 内核的启停、代理模式、网站延迟测试 |
 | `core_upgrade.rs` | `install_or_upgrade`、`install_with`、`upgrade_core`、`installed_core_version`、`core_label` | 下载和升级内核 |
 | `geodata.rs` | `FILES`、`existing`、`download` | 下载 GeoData，只有 `init` 子命令用，见第 8.9 节 |
+| `app_upgrade.rs` | `current_version`、`check`、`upgrade` | 检查并升级程序自身，见第 8.10 节 |
 | `proxy_view.rs` | `load_proxy_view` | 把内核的代理数据整理成 `ProxyViewV1` |
 | `validate.rs` | `handle_validation_notice` | 把校验结果转成通知 |
 
@@ -707,6 +710,23 @@ flowchart TD
 
 下载的内容先写到同目录的临时文件再 `rename`，中断不会留下半个文件。小于 1 KB 的响应当作错误页面拒绝，上限是 128 MB。覆盖已有文件时沿用它原来的名字，避免目录里出现两个内核都认的文件。界面里的“更新 GeoData”没有变，仍是调内核的接口。
 
+### 8.10 程序升级（`feat/app_upgrade.rs`、`src/cli.rs`）
+
+程序用 `axoupdater` 0.10.3 作为库检查并升级自身，不需要单独的更新器可执行文件。`dist-workspace.toml` 里 `install-updater = false`，发布包中只有 `clash-verge-cli` 一个程序。cargo-dist 生成的安装脚本在安装时已经写出安装凭据，axoupdater 直接读取它。
+
+`check()` 只检查版本，`upgrade(quiet_installer)` 检查并在有新版本时安装，两者共用 `prepare()`：
+
+1. `AxoUpdater::new_for("clash-verge-cli")`，再调 `load_receipt()`。凭据位置是 `$XDG_CONFIG_HOME/clash-verge-cli/clash-verge-cli-receipt.json`，没有设置 `XDG_CONFIG_HOME` 时是 `$HOME/.config/clash-verge-cli/clash-verge-cli-receipt.json`。凭据记录发行来源（GitHub 的 `H2CO3Bearcard/clash-verge-tui`）、版本、安装目录和是否修改 PATH。
+2. 没有凭据（例如手动解压 `.tar.xz`）时，`configure_without_receipt()` 把当前可执行文件所在目录当作安装目录，把发行来源设为同一仓库，应用名设为 `clash-verge-cli`。
+3. 当前版本以编译时的 `CARGO_PKG_VERSION` 为准，覆盖凭据里的版本。`build_client()` 用 rustls 建 reqwest 客户端，代理来自 `network::environment_proxy()`：设置了代理就只经代理，否则调用 `no_proxy()`。连接超时 20 秒，请求总超时 120 秒。
+4. `check_receipt_is_for_this_executable()` 核对当前可执行文件目录与凭据里的安装目录。对不上就报错退出，防止用凭据把另一处安装的二进制覆盖掉。
+5. 检查时，`query_new_version()` 查询最新版本，`is_update_needed()` 比较当前版本；升级时 `run()` 重新检查，确实有新版本才下载发行页里的 `clash-verge-cli-installer.sh`。
+6. axoupdater 执行安装脚本，并通过 `CARGO_DIST_FORCE_INSTALL_DIR` 和 `CLASH_VERGE_CLI_INSTALL_DIR` 把安装目录设为第 4 步确认的目录。脚本下载对应架构的 `.tar.xz`，用固定哈希校验后替换二进制，并更新安装凭据。在命令行里安装器输出直接显示；在界面里 `quiet_installer` 为真，关闭安装器输出，避免破坏备用屏幕，失败时安装器的输出仍会收进错误信息。
+
+代理环境变量的顺序是 `https_proxy`、`HTTPS_PROXY`、`all_proxy`、`ALL_PROXY`、`http_proxy`、`HTTP_PROXY`，取第一个非空值，缺少协议时补 `http://`。和 `init` 一样，设置了代理就只经代理，失败不会回退到直连。安装脚本继承同样的环境变量，所以它内部下载发行包也走代理。
+
+命令行 `clash-verge-cli upgrade --check` 只打印当前是否最新或可用的新版本，`clash-verge-cli upgrade` 执行升级；失败时退出码为 1。两者都不需要拿数据目录的单实例锁，因为不改数据目录。升级后进程仍运行旧版本，用户重新启动 `clash-verge-cli` 后生效，后台运行的内核不受影响。界面里对应“设置 → Verge 高级设置 → 升级程序”，触发 `Action::UpgradeApp`，在后台任务里调 `upgrade(true)`，结果通过状态栏提示显示。
+
 ## 9. 终端界面（`src/tui`）
 
 ### 9.1 文件一览
@@ -715,19 +735,19 @@ flowchart TD
 | --- | --- | --- |
 | `mod.rs` | 294 | `run()`、事件循环、切页清屏、宽字符尾格修正、挂起和恢复终端 |
 | `app.rs` | 950 | `App`：界面状态、按键路由、整体布局 |
-| `actions.rs` | 817 | `Action` 和 `AppEvent`，在后台任务里执行操作 |
+| `actions.rs` | 829 | `Action` 和 `AppEvent`，在后台任务里执行操作 |
 | `streams.rs` | 560 | `Live`：四路 WebSocket 实时数据 |
 | `data.rs` | 495 | 读取内核数据并转成界面用的结构 |
 | `forms.rs` | 1,073 | 构造表单，把表单内容转成 `Action` |
 | `modal.rs` | 805 | 弹窗：确认框、选择列表、表单、信息框、长文本、二维码 |
 | `external.rs` | 206 | 用外部编辑器修改订阅文件 |
 | `qr.rs` | 196 | 分享链接和二维码的点阵 |
-| `pages/` | 2,988 | 七个页面和它们共用的工具 |
-| `widgets.rs`、`scroll.rs`、`input.rs`、`text.rs`、`theme.rs`、`delay.rs`、`notice.rs` | 约 880 | 卡片和表格、列表滚动、文本输入、按显示宽度处理文本、颜色、延迟的分级、通知文案 |
+| `pages/` | 3,011 | 七个页面和它们共用的工具 |
+| `widgets.rs`、`scroll.rs`、`input.rs`、`text.rs`、`theme.rs`、`delay.rs`、`notice.rs` | 约 900 | 卡片和表格、列表滚动、文本输入、按显示宽度处理文本、颜色、延迟的分级、通知文案 |
 
 ### 9.2 启动和退出
 
-`src/main.rs` 用 `cli::Command::parse` 解析参数。参数不认识时打印用法并以 2 退出。`--help` 和 `--version` 直接输出。`update` 走第 8.8 节的流程。没有参数时启动界面：先用 `cli::lock_for_tui()` 拿单实例锁（第 5.3 节），这一步在动任何文件之前；再建一个 tokio 多线程运行时，`block_on(tui::run())`。锁一直持有到进程结束。
+`src/main.rs` 用 `cli::Command::parse` 解析参数。参数不认识时打印用法并以 2 退出。`--help` 和 `--version` 直接输出。`init` 走第 8.9 节，`update` 走第 8.8 节，`upgrade` 走第 8.10 节。没有参数时启动界面：先用 `cli::lock_for_tui()` 拿单实例锁（第 5.3 节），这一步在动任何文件之前；再建一个 tokio 多线程运行时，`block_on(tui::run())`。锁一直持有到进程结束。
 
 `run()` 的顺序：
 
@@ -834,7 +854,7 @@ sequenceDiagram
 各部分的职责：
 
 - **`Cmd`** 有三种：`Run(Action)` 执行操作，`Open(Modal)` 打开弹窗，`Notify(Level, String)` 显示通知。
-- **`Action`** 是一个枚举，有 40 个变体，覆盖界面能发起的所有操作，例如 `SwitchProfile(uid)`、`SelectNode { group, proxy, unfix }`、`PatchClash(Mapping)`、`SavePorts(settings)`、`UpgradeCore`。`Action::label()` 返回执行期间显示在状态行里的说明。后台的数据刷新（`LoadProxies` 等）返回 `None`，不显示。
+- **`Action`** 是一个枚举，有 41 个变体，覆盖界面能发起的所有操作，例如 `SwitchProfile(uid)`、`SelectNode { group, proxy, unfix }`、`PatchClash(Mapping)`、`SavePorts(settings)`、`UpgradeCore`、`UpgradeApp`。`Action::label()` 返回执行期间显示在状态行里的说明。后台的数据刷新（`LoadProxies` 等）返回 `None`，不显示。
 - **`App::spawn`** 做四件事。`Action::EditFile` 不进后台任务，记进 `edit_request` 等事件循环处理，因为编辑器要独占终端。`LoadProxies`、`LoadRules`、`LoadVersion` 已在加载时直接忽略。带说明的操作如果已有同样说明的在进行，显示“……，请稍候”并忽略。其余情况分配 id，记入 `pending`，调用 `actions::spawn`。
 - **`actions::spawn`** 启动一个 tokio 任务执行 `run(action, &tx)`，结束时发 `AppEvent::Finished`。结果的类型是 `Outcome = Result<Option<String>, String>`：成功时可以带一句提示，失败时是要显示的错误。
 - **`AppEvent`** 的其他变体用来在操作进行中送回数据：`Proxies`、`Rules`、`Version`、`CoreVersions`、`IpInfo`、`SiteDelay`、`NodeDelay`、`Notice`、`Ask`、`Text`。`Text` 带回一段要用只读弹窗显示的长文本，“打开文件”和“当前配置”用它。例如延迟测试以 10 个并发执行，每测完一个节点发一个 `NodeDelay`，界面逐个更新。
@@ -905,7 +925,7 @@ IP 信息由 `data::fetch_ip_info` 获取。它从 6 个 IP 查询服务里随�
 | 连接 | `connections.rs` | 实时连接表格。排序、过滤、详情、关闭。宽度小于 110 列时只显示 5 列 |
 | 规则 | `rules.rs` | 规则表格和规则集合 |
 | 日志 | `logs.rs` | 内核日志。等级、暂停、清除、过滤 |
-| 设置 | `settings.rs` | “Clash 设置”“Clash 内核”“Verge 高级设置”三组，共 15 行 |
+| 设置 | `settings.rs` | “Clash 设置”“Clash 内核”“Verge 高级设置”三组，共 16 行 |
 
 `pages/mod.rs` 里有几个页面共用的函数：`table`（带表头和滚动的表格）、`mode_select`（代理模式的选择列表）、`delay_test`（根据代理组和成员构造 `Action::TestDelays`）、`padded`、`split_top`、`split_bottom`。
 
@@ -1164,8 +1184,9 @@ sequenceDiagram
 | “更新（代理）”走系统代理 | 环境变量里的代理，没有就经内核的代理端口 |
 | “局域网连接”只有 `allow-lan` 开关 | 另加监听地址（可多选，`127.0.0.1` 始终保留）、来源限制、代理验证，上游没有对应的界面 |
 | 设置页的“当前配置”用编辑器组件只读显示 | 只读弹窗，内容来自 `Config::runtime_config_yaml()` |
+| 应用自动更新 | 集成 `axoupdater` 库，提供 `upgrade` 子命令和设置页入口，不附带单独的更新器可执行文件，见第 8.10 节 |
 | 界面的多语言文案 | 只有中文，文案取自上游的中文翻译 |
-| 系统代理、TUN、托盘、热键、开机自启、备份、轻量模式、应用自动更新、“Verge 高级设置”里除当前配置外的各项 | 没有移植 |
+| 系统代理、TUN、托盘、热键、开机自启、备份、轻量模式、“Verge 高级设置”里除当前配置和升级程序外的各项 | 没有移植 |
 
 后端的文件在开头的文档注释里注明了对应的上游路径，例如 `src/config/snapshot.rs` 的第一行是“移植自 clash-verge-rev `src-tauri/src/config/snapshot.rs`”。改动较大的文件（`core/manager/lifecycle.rs`、`feat/config.rs`、`feat/ports.rs` 等）还说明了与上游的差别。跟进上游的修改时可以按这个路径对照 `reference/` 里的源码。
 
@@ -1179,15 +1200,15 @@ scripts/vm.sh cargo clippy --all-targets
 scripts/vm.sh cargo build --release
 ```
 
-workspace 里有 201 个测试。它们集中在不依赖内核进程的逻辑上：
+workspace 里有 203 个测试。它们集中在不依赖内核进程的逻辑上：
 
 - `crates/` 里随上游带来的测试：配置渲染、`Draft` 的事务、已选节点的恢复计划、订阅响应的解析、重试和定时任务。
 - `src/` 里的测试：文件快照的恢复、只处理当前 generation 的内核退出、按套接字路径匹配内核进程、设置项到副作用的映射、端口冲突的判断、连接速度的计算、日志等级的筛选、表单的校验、文本按显示宽度的截断等。
-- 这一版新增的：命令行参数的解析、网段的解析和包含关系、局域网设置的读写往返和本机通路、指定监听地址时追加的入站、旧版本 `bind-address` 的沿用、订阅文件的种类和结构检查、编辑器的选择顺序、局域网表单的回填和多选的互斥、`init` 的下载途径、GeoData 文件的查找规则、代理地址显示前去掉账号、切换页面后清屏并强制整屏重绘、宽字符消失后强制刷新尾格。二维码的测试用开发依赖 `rqrr` 把画出来的半块字符还原成图像再解码，核对四种画法都能解回原链接。
+- 这一版新增的：命令行参数的解析、网段的解析和包含关系、局域网设置的读写往返和本机通路、指定监听地址时追加的入站、旧版本 `bind-address` 的沿用、订阅文件的种类和结构检查、编辑器的选择顺序、局域网表单的回填和多选的互斥、`init` 的下载途径、GeoData 文件的查找规则、代理地址显示前去掉账号、无安装凭据时的发行来源和安装目录、升级客户端的代理配置、切换页面后清屏并强制整屏重绘、宽字符消失后强制刷新尾格。二维码的测试用开发依赖 `rqrr` 把画出来的半块字符还原成图像再解码，核对四种画法都能解回原链接。
 
-内核的启动、接管、配置重载、升级这些涉及真实进程的流程没有自动化测试。它们是在虚拟机里用真实的 mihomo 内核手动验证的。单实例锁、`update` 和 `init` 子命令、外部编辑器的挂起和恢复、局域网设置对内核监听和验证行为的影响也是这样验证的。`init` 的代理路径用另一个 mihomo 进程当测试代理，从它的连接日志确认下载经过了它。界面的操作是这样做的：界面跑在 tmux 里，用 `send-keys` 操作、`capture-pane` 读屏，`EDITOR` 指向一个按预设内容改文件的脚本。
+内核的启动、接管、配置重载、升级这些涉及真实进程的流程没有自动化测试。它们是在虚拟机里用真实的 mihomo 内核手动验证的。单实例锁、`update` 和 `init` 子命令、外部编辑器的挂起和恢复、局域网设置对内核监听和验证行为的影响也是这样验证的。`init` 的代理路径用另一个 mihomo 进程当测试代理，从它的连接日志确认下载经过了它。`upgrade` 用隔离目录里的 0.1.0 测试二进制验证了从真实 GitHub Release 下载安装脚本并升级到 0.1.1、写出安装凭据、把二进制复制到别处后拒绝升级，还用本地测试代理确认 `https_proxy` 和 `http_proxy` 都被使用。界面的操作是这样做的：界面跑在 tmux 里，用 `send-keys` 操作、`capture-pane` 读屏，`EDITOR` 指向一个按预设内容改文件的脚本。
 
-**发布**。发布用 cargo-dist 0.34.0。配置在 `dist-workspace.toml`：目标是 `x86_64-unknown-linux-gnu` 和 `aarch64-unknown-linux-gnu`，安装器只有 shell 脚本，安装到 `~/.local/bin`，托管在 GitHub Releases。`Cargo.toml` 里的 `[profile.dist]` 继承 `release`，`repository` 字段给安装脚本提供下载地址。`.github/workflows/release.yml` 由 `dist generate` 生成，不手改；改了配置后重新生成，`dist generate --check` 可以确认两者一致。
+**发布**。发布用 cargo-dist 0.34.0。配置在 `dist-workspace.toml`：目标是 `x86_64-unknown-linux-gnu` 和 `aarch64-unknown-linux-gnu`，安装器只有 shell 脚本，安装到 `~/.local/bin`，托管在 GitHub Releases，`install-updater = false` 不生成单独的更新器（程序用 `axoupdater` 库升级自身，见第 8.10 节）。`Cargo.toml` 里的 `[profile.dist]` 继承 `release`，`repository` 字段给安装脚本提供下载地址。`.github/workflows/release.yml` 由 `dist generate` 生成，不手改；改了配置后重新生成，`dist generate --check` 可以确认两者一致。
 
 推送版本号形式的标签（如 `v0.1.0`）触发发布：`plan` 算出要构建的目标，`build-local-artifacts` 在 `ubuntu-22.04` 和 `ubuntu-22.04-arm` 上各构建一份，`build-global-artifacts` 生成安装脚本、校验和和源码包，`host` 创建 GitHub Release 并上传。标签里的版本号必须与 `Cargo.toml` 的 `version` 一致。Pull Request 只运行 `dist plan`。
 

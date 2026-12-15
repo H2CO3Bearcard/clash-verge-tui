@@ -85,7 +85,7 @@ fn without_credentials(proxy: &str) -> std::string::String {
     url.as_str().trim_end_matches('/').to_owned()
 }
 
-fn environment_proxy() -> Option<std::string::String> {
+pub(crate) fn environment_proxy() -> Option<std::string::String> {
     [
         "https_proxy",
         "HTTPS_PROXY",

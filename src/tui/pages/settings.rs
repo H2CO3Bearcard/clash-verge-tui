@@ -51,6 +51,7 @@ enum Row {
     ToggleCore,
     UpdateGeo,
     RuntimeConfig,
+    UpgradeApp,
 }
 
 enum Entry {
@@ -58,7 +59,7 @@ enum Entry {
     Row(Row),
 }
 
-const ENTRIES: [Entry; 18] = [
+const ENTRIES: [Entry; 19] = [
     Entry::Section("Clash 设置"),
     Entry::Row(Row::AllowLan),
     Entry::Row(Row::DnsOverride),
@@ -77,6 +78,7 @@ const ENTRIES: [Entry; 18] = [
     Entry::Row(Row::UpdateGeo),
     Entry::Section("Verge 高级设置"),
     Entry::Row(Row::RuntimeConfig),
+    Entry::Row(Row::UpgradeApp),
 ];
 
 fn rows() -> impl Iterator<Item = Row> {
@@ -162,6 +164,7 @@ impl Row {
             Self::ToggleCore => "启动内核",
             Self::UpdateGeo => "更新 GeoData",
             Self::RuntimeConfig => "当前配置",
+            Self::UpgradeApp => "升级程序",
         }
     }
 
@@ -205,6 +208,7 @@ impl Row {
             Self::DnsSettings | Self::RestartCore | Self::UpgradeCore | Self::UpdateGeo | Self::RuntimeConfig => {
                 Shown::Go
             }
+            Self::UpgradeApp => Shown::Text(format!("v{}", env!("CARGO_PKG_VERSION"))),
         }
     }
 
@@ -235,6 +239,9 @@ impl Row {
             Self::UpdateGeo => "让内核重新下载 GeoIP 和 GeoSite 数据库。",
             Self::RuntimeConfig => {
                 "查看内核正在使用的完整配置，即订阅经过应用设置、扩展覆写配置和扩展脚本处理后的结果。只读。内容里有节点密码和访问密钥。"
+            }
+            Self::UpgradeApp => {
+                "从 GitHub 检查 clash-verge-cli 的新版本并在原位置替换当前程序，不需要额外的更新器。当前程序所在目录需要可写，升级后重新启动程序生效。"
             }
         }
         .to_owned()
@@ -354,6 +361,18 @@ impl SettingsPage {
             Row::ToggleCore => out.run(Action::StartCore),
             Row::UpdateGeo => out.run(Action::UpdateGeo),
             Row::RuntimeConfig => out.run(Action::ShowRuntimeConfig),
+            Row::UpgradeApp => out.open(Modal::Confirm(
+                Confirm::new(
+                    "升级程序",
+                    &format!(
+                        "当前版本 {}。\n从 GitHub 检查最新版本，有新版本时下载并替换当前程序。\n设置了 https_proxy 等代理环境变量时经代理访问。\n升级完成后需要重新启动 clash-verge-cli 才能生效。",
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                    Action::UpgradeApp,
+                )
+                .buttons("升级", "取消")
+                .default_yes(),
+            )),
         }
     }
 

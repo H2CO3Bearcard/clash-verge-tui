@@ -1,4 +1,4 @@
-//! 命令行入口：解析参数、拿单实例锁，以及不进界面的 `init` 和 `update` 子命令。
+//! 命令行入口：解析参数、拿单实例锁，以及不进界面的 `init`、`update` 和 `upgrade` 子命令。
 //!
 //! `clash-verge-cli init` 写出默认配置，再从 GitHub 下载内核和 GeoData。
 //! 下载遵循 `https_proxy`、`http_proxy` 这些环境变量：设置了就经它下载，没设置就直连。
@@ -6,6 +6,7 @@
 //!
 //! 订阅的自动更新由界面进程里的定时任务完成，界面退出后就停了。
 //! `clash-verge-cli update` 做同样的事然后退出，交给 systemd 定时器或 cron 周期性地运行。
+//! `clash-verge-cli upgrade` 用 `axoupdater` 库检查并更新程序自身。
 
 use crate::{
     config::Config,
@@ -37,6 +38,7 @@ pub enum Command {
     Tui,
     Init { force: bool },
     Update { all: bool },
+    Upgrade { check: bool },
     Help,
     Version,
 }
@@ -68,6 +70,16 @@ impl Command {
                 }
                 Self::Update { all }
             }
+            Some("upgrade") => {
+                let mut check = false;
+                for option in args.by_ref() {
+                    match option {
+                        "--check" | "-c" => check = true,
+                        other => return Err(format!("upgrade 不认识的选项: {other}")),
+                    }
+                }
+                Self::Upgrade { check }
+            }
             Some(other) => return Err(format!("不认识的参数: {other}")),
         };
         match args.next() {
@@ -88,6 +100,8 @@ pub fn usage() -> String {
   clash-verge-cli init --force   同上，内核和 GeoData 已经存在时也重新下载
   clash-verge-cli update         更新已到更新时间的远程订阅，然后退出
   clash-verge-cli update --all   更新全部远程订阅，然后退出
+  clash-verge-cli upgrade        检查并升级 clash-verge-cli 自身，然后退出
+  clash-verge-cli upgrade --check 只检查是否有新版本，不安装
   clash-verge-cli --help         显示这段说明
   clash-verge-cli --version      显示版本号
 
@@ -96,7 +110,7 @@ pub fn usage() -> String {
   {log:<22} 应用日志等级: error、warn、info、debug、trace
   {editor:<22} 编辑订阅文件时使用的编辑器
   https_proxy, http_proxy, all_proxy
-  {blank:<22} init 从 GitHub 下载时使用的代理，没有设置就直连
+  {blank:<22} init 和 upgrade 从 GitHub 下载时使用的代理，没有设置就直连
 ",
         version = env!("CARGO_PKG_VERSION"),
         description = env!("CARGO_PKG_DESCRIPTION"),
@@ -342,6 +356,39 @@ pub async fn update(all: bool) -> Result<ExitCode> {
     })
 }
 
+/// `clash-verge-cli upgrade`。检查并更新程序自身，不需要额外的更新器可执行文件。
+pub async fn upgrade(check: bool) -> Result<ExitCode> {
+    if check {
+        match feat::app_upgrade::check().await {
+            Ok(feat::app_upgrade::CheckOutcome::UpToDate { current }) => {
+                println!("当前已是最新版本 {current}。");
+            }
+            Ok(feat::app_upgrade::CheckOutcome::Available { current, latest }) => {
+                println!("发现新版本 {latest}（当前 {current}）。运行 clash-verge-cli upgrade 进行更新。");
+            }
+            Err(error) => {
+                eprintln!("检查更新失败: {}", help::mask_err(&format!("{error:#}")));
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    match feat::app_upgrade::upgrade(false).await {
+        Ok(outcome) if outcome.updated => {
+            println!(
+                "已升级到 {}（原版本 {}）。重新启动 clash-verge-cli 后生效。",
+                outcome.version, outcome.previous
+            );
+        }
+        Ok(outcome) => println!("当前已是最新版本 {}。", outcome.version),
+        Err(error) => {
+            eprintln!("升级程序失败: {}", help::mask_err(&format!("{error:#}")));
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// 要更新的订阅：uid 和名称。
 async fn update_targets(all: bool) -> Vec<(String, String)> {
     let due: Option<Vec<String>> = if all {
@@ -387,9 +434,13 @@ mod tests {
         assert!(parse(&["init", "--all"]).is_err());
         assert_eq!(parse(&["update"]), Ok(Command::Update { all: false }));
         assert_eq!(parse(&["update", "--all"]), Ok(Command::Update { all: true }));
+        assert_eq!(parse(&["upgrade"]), Ok(Command::Upgrade { check: false }));
+        assert_eq!(parse(&["upgrade", "--check"]), Ok(Command::Upgrade { check: true }));
+        assert_eq!(parse(&["upgrade", "-c"]), Ok(Command::Upgrade { check: true }));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
         assert_eq!(parse(&["-V"]), Ok(Command::Version));
         assert!(parse(&["update", "--force"]).is_err());
+        assert!(parse(&["upgrade", "--all"]).is_err());
         assert!(parse(&["start"]).is_err());
         assert!(parse(&["--version", "extra"]).is_err());
     }

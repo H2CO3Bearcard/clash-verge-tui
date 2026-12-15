@@ -36,6 +36,7 @@ fn main() -> ExitCode {
         Command::Tui => run_tui(),
         Command::Init { force } => runtime().and_then(|runtime| runtime.block_on(cli::init(force))),
         Command::Update { all } => runtime().and_then(|runtime| runtime.block_on(cli::update(all))),
+        Command::Upgrade { check } => runtime().and_then(|runtime| runtime.block_on(cli::upgrade(check))),
     };
     result.unwrap_or_else(|error| {
         eprintln!("{error:#}");

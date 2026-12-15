@@ -14,13 +14,13 @@ Linux 终端下的 [mihomo](https://github.com/MetaCubeX/mihomo) 管理界面。
 | 连接 | 实时连接列表和速度、详情、关闭单个或全部、排序、过滤 |
 | 规则 | 规则列表、过滤、规则集合更新 |
 | 日志 | 内核实时日志、等级、暂停、清除、过滤 |
-| 设置 | Clash 设置、内核管理、查看当前配置，见下文 |
+| 设置 | Clash 设置、内核管理、查看当前配置、升级程序，见下文 |
 
 设置页包含：
 
 - Clash 设置：局域网连接、DNS 覆写和 DNS 设置、IPv6、统一延迟、日志等级、端口设置、外部控制、流量隧道管理。
 - Clash 内核：在正式版和预览版之间切换、重启、升级、停止和启动、更新 GeoData。
-- Verge 高级设置：当前配置，即内核正在使用的完整配置，只读。
+- Verge 高级设置：当前配置，即内核正在使用的完整配置，只读；以及升级程序。
 
 首次启动时如果还没有内核，程序会询问是否从 GitHub（MetaCubeX/mihomo）下载。也可以先运行 `clash-verge-cli init` 把配置、内核和 GeoData 准备好，见“安装和初始化”。
 
@@ -61,6 +61,22 @@ https_proxy=http://127.0.0.1:7890 clash-verge-cli init
 - 有一项下载失败时退出码为 1。重新运行会跳过已完成的部分。
 
 界面在运行时 `init` 会直接退出，这时配置已经建好，内核可以在设置页安装或升级。内核在后台运行时 `init --force` 只替换内核文件，不重启内核。
+
+## 升级程序
+
+程序内置 [axoupdater](https://crates.io/crates/axoupdater) 库，不需要额外的更新器可执行文件，发行包里仍然只有 `clash-verge-cli` 一个程序。
+
+```sh
+clash-verge-cli upgrade --check   # 只检查有没有新版本
+clash-verge-cli upgrade           # 检查并升级当前程序
+```
+
+设置页的入口在“Verge 高级设置 → 升级程序”，操作与 `upgrade` 相同，检查结果和升级结果会显示在状态栏。
+
+- 升级会下载新版本的安装脚本，由它校验并替换当前程序。当前进程继续运行旧版本，重新启动 `clash-verge-cli` 后生效；后台运行的内核不受影响。
+- 安装脚本安装的版本通过 `~/.config/clash-verge-cli/clash-verge-cli-receipt.json` 里记录的目录定位当前程序；设置了 `XDG_CONFIG_HOME` 时凭据在 `$XDG_CONFIG_HOME/clash-verge-cli/`。手动解压的版本按可执行文件所在目录升级，第一次升级会写出同样的安装凭据。当前程序所在目录需要可写。
+- 当前程序不在凭据记录的安装目录里时会拒绝升级，避免把另一处安装覆盖掉。这时重新运行安装脚本安装一份即可。
+- `upgrade` 遵循 `https_proxy`、`all_proxy`、`http_proxy` 环境变量（大写写法也认），下载安装脚本和安装脚本下载发行包都经代理；没有设置就直连。设置了代理但代理不可用时直接报错，不会绕过代理直连。
 
 ## 订阅文件的编辑
 

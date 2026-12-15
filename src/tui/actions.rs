@@ -120,6 +120,7 @@ pub(crate) enum Action {
     StopCore,
     UpgradeCore,
     UpdateGeo,
+    UpgradeApp,
 }
 
 impl Action {
@@ -163,6 +164,7 @@ impl Action {
             Self::StopCore => "停止内核中",
             Self::UpgradeCore => "正在检查并升级内核",
             Self::UpdateGeo => "正在更新 GeoData",
+            Self::UpgradeApp => "正在检查并升级程序",
         })
     }
 }
@@ -498,6 +500,16 @@ async fn run(action: Action, tx: &Sender) -> Outcome {
                 .await
                 .map(|()| Some("已更新 GeoData".to_owned()))
                 .map_err(|error| format!("更新 GeoData 失败: {error}"))
+        }
+        Action::UpgradeApp => {
+            let outcome = feat::app_upgrade::upgrade(true)
+                .await
+                .map_err(|error| failed("升级程序失败", &error))?;
+            Ok(Some(if outcome.updated {
+                format!("程序已升级到 {}，重新启动 clash-verge-cli 后生效", outcome.version)
+            } else {
+                format!("当前已是最新版本（{}）", outcome.version)
+            }))
         }
     }
 }
