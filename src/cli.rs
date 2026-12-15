@@ -6,7 +6,7 @@
 //!
 //! 订阅的自动更新由界面进程里的定时任务完成，界面退出后就停了。
 //! `clash-verge-cli update` 做同样的事然后退出，交给 systemd 定时器或 cron 周期性地运行。
-//! `clash-verge-cli upgrade` 用 `axoupdater` 库检查并更新程序自身。
+//! `clash-verge-cli upgrade` 用 `axoupdater` 库检查并更新程序自身，可以用 GitHub 令牌避免 API 限额。
 
 use crate::{
     config::Config,
@@ -111,6 +111,8 @@ pub fn usage() -> String {
   {editor:<22} 编辑订阅文件时使用的编辑器
   https_proxy, http_proxy, all_proxy
   {blank:<22} init 和 upgrade 从 GitHub 下载时使用的代理，没有设置就直连
+  GH_TOKEN, GITHUB_TOKEN
+  {blank:<22} 检查程序更新时使用的 GitHub 令牌，可选，用来提高 API 限额
 ",
         version = env!("CARGO_PKG_VERSION"),
         description = env!("CARGO_PKG_DESCRIPTION"),

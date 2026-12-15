@@ -1,6 +1,6 @@
 [package]
 name = "clash-verge-cli"
-version = "0.1.2"
+version = "0.1.3"
 description = "Linux 终端下的 mihomo 管理界面，复用 Clash Verge Rev 的核心逻辑"
 license = "GPL-3.0-only"
 repository = "https://github.com/H2CO3Bearcard/clash-verge-tui"

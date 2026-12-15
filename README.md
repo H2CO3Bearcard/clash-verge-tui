@@ -77,6 +77,7 @@ clash-verge-cli upgrade           # 检查并升级当前程序
 - 安装脚本安装的版本通过 `~/.config/clash-verge-cli/clash-verge-cli-receipt.json` 里记录的目录定位当前程序；设置了 `XDG_CONFIG_HOME` 时凭据在 `$XDG_CONFIG_HOME/clash-verge-cli/`。手动解压的版本按可执行文件所在目录升级，第一次升级会写出同样的安装凭据。当前程序所在目录需要可写。
 - 当前程序不在凭据记录的安装目录里时会拒绝升级，避免把另一处安装覆盖掉。这时重新运行安装脚本安装一份即可。
 - `upgrade` 遵循 `https_proxy`、`all_proxy`、`http_proxy` 环境变量（大写写法也认），下载安装脚本和安装脚本下载发行包都经代理；没有设置就直连。设置了代理但代理不可用时直接报错，不会绕过代理直连。
+- GitHub 的未认证 API 对每个出口 IP 限制每小时 60 次，经共享代理时可能返回 403。可以设置 `GH_TOKEN` 或 `GITHUB_TOKEN`（优先用 `GH_TOKEN`，只需要能读取公开仓库发布的只读令牌）提高限额；也可以换代理节点、在能直连时去掉代理环境变量重试，或等待额度重置。
 
 ## 订阅文件的编辑
 

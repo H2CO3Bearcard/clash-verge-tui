@@ -5,6 +5,7 @@
 //! 手动安装（例如解压发布的压缩包）则按当前可执行文件所在目录作为安装位置，直接从 GitHub
 //! 检查同一仓库的发行版。
 //! 网络请求和下载的安装脚本都遵循 `https_proxy`、`http_proxy` 等环境变量。
+//! 检查更新时可以用 `GH_TOKEN` 或 `GITHUB_TOKEN` 认证，避免未认证 API 的限额。
 
 use crate::utils::network;
 use anyhow::{Context as _, Result, bail};
@@ -16,6 +17,7 @@ const REPO_OWNER: &str = "H2CO3Bearcard";
 const REPO_NAME: &str = "clash-verge-tui";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const FORBIDDEN_HINT: &str = "GitHub API 返回 403。未认证请求按出口 IP 限制每小时 60 次，经代理时由该出口共用；请更换代理节点、去掉代理直连、等待额度重置，或设置 GH_TOKEN 或 GITHUB_TOKEN 后重试";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
@@ -41,13 +43,13 @@ pub async fn check() -> Result<CheckOutcome> {
     let latest = updater
         .query_new_version()
         .await
-        .map_err(|error| anyhow::Error::new(error).context("查询最新版本失败"))?
+        .map_err(|error| failure(error, "查询最新版本失败"))?
         .cloned()
         .context("没有找到可用的发行版本")?;
     let needed = updater
         .is_update_needed()
         .await
-        .map_err(|error| anyhow::Error::new(error).context("比较版本失败"))?;
+        .map_err(|error| failure(error, "比较版本失败"))?;
     if needed {
         Ok(CheckOutcome::Available {
             current,
@@ -62,10 +64,7 @@ pub async fn check() -> Result<CheckOutcome> {
 pub async fn upgrade(quiet_installer: bool) -> Result<UpgradeOutcome> {
     let mut updater = prepare(quiet_installer)?;
     let current = current_version().to_owned();
-    let result = updater
-        .run()
-        .await
-        .map_err(|error| anyhow::Error::new(error).context("执行升级失败"))?;
+    let result = updater.run().await.map_err(|error| failure(error, "执行升级失败"))?;
     match result {
         Some(result) => Ok(UpgradeOutcome {
             updated: true,
@@ -97,6 +96,9 @@ fn prepare(quiet_installer: bool) -> Result<AxoUpdater> {
     let version = Version::parse(current_version()).context("解析当前程序版本失败")?;
     updater.set_current_version(version)?;
     updater.set_client(build_client(network::environment_proxy())?);
+    if let Some(token) = github_token() {
+        updater.set_github_token(&token);
+    }
     if quiet_installer {
         updater.disable_installer_output();
     }
@@ -107,6 +109,31 @@ fn prepare(quiet_installer: bool) -> Result<AxoUpdater> {
         bail!("当前程序不在安装凭据记录的目录里，无法自动升级。请重新运行安装脚本，或使用安装脚本安装的版本。");
     }
     Ok(updater)
+}
+
+fn failure(error: AxoupdateError, context: &'static str) -> anyhow::Error {
+    let forbidden = matches!(
+        &error,
+        AxoupdateError::Reqwest(source) if source.status().is_some_and(|status| status.as_u16() == 403)
+    );
+    let error = anyhow::Error::new(error).context(context);
+    if forbidden {
+        error.context(FORBIDDEN_HINT)
+    } else {
+        error
+    }
+}
+
+fn github_token() -> Option<String> {
+    pick_token(std::env::var("GH_TOKEN").ok(), std::env::var("GITHUB_TOKEN").ok())
+}
+
+fn pick_token(gh_token: Option<String>, github_token: Option<String>) -> Option<String> {
+    [gh_token, github_token]
+        .into_iter()
+        .flatten()
+        .map(|value| value.trim().to_owned())
+        .find(|value| !value.is_empty())
 }
 
 fn configure_without_receipt(updater: &mut AxoUpdater, install_dir: &Path) -> Result<()> {
@@ -169,5 +196,18 @@ mod tests {
         assert!(build_client(None).is_ok());
         assert!(build_client(Some("http://127.0.0.1:7890".to_owned())).is_ok());
         assert!(build_client(Some("not a proxy".to_owned())).is_err());
+    }
+
+    #[test]
+    fn gh_token_wins_and_blank_tokens_are_ignored() {
+        assert_eq!(
+            pick_token(Some(" primary ".to_owned()), Some("fallback".to_owned())).as_deref(),
+            Some("primary")
+        );
+        assert_eq!(
+            pick_token(Some("   ".to_owned()), Some(" fallback ".to_owned())).as_deref(),
+            Some("fallback")
+        );
+        assert_eq!(pick_token(None, None), None);
     }
 }

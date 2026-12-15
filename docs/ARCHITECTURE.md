@@ -27,9 +27,9 @@ clash-verge-cli 是 Linux 终端下的 mihomo 管理界面。它把 [Clash Verge
 | `src/config` | 3,601 | 配置状态 |
 | `src/core` | 1,754 | 内核控制 |
 | `src/enhance` | 330 | 运行时配置的生成入口 |
-| `src/feat` | 3,119 | 界面和命令行调用的用例 |
+| `src/feat` | 3,159 | 界面和命令行调用的用例 |
 | `src/utils`、`src/process`、`src/constants.rs` | 约 1,600 | 基础设施 |
-| `src/main.rs`、`src/cli.rs` | 510 | 命令行入口、单实例锁、`init`、`update` 和 `upgrade` 子命令 |
+| `src/main.rs`、`src/cli.rs` | 512 | 命令行入口、单实例锁、`init`、`update` 和 `upgrade` 子命令 |
 | `src/tui` | 9,323 | 终端界面 |
 
 ## 2. 进程模型
@@ -725,6 +725,8 @@ flowchart TD
 
 代理环境变量的顺序是 `https_proxy`、`HTTPS_PROXY`、`all_proxy`、`ALL_PROXY`、`http_proxy`、`HTTP_PROXY`，取第一个非空值，缺少协议时补 `http://`。和 `init` 一样，设置了代理就只经代理，失败不会回退到直连。安装脚本继承同样的环境变量，所以它内部下载发行包也走代理。
 
+GitHub 的未认证 API 对每个出口 IP 限制每小时 60 次，经共享代理时很容易用完额度并返回 403。`prepare()` 按 `GH_TOKEN`、`GITHUB_TOKEN` 的顺序取第一个非空环境变量，传给 `AxoUpdater::set_github_token`；认证后限额提高到每小时 5000 次，令牌只用于查询 GitHub API，不会出现在日志和错误信息里。遇到 403 时，`failure()` 在错误链里附上说明，提示更换代理节点、去掉代理直连、等待额度重置或设置令牌。
+
 命令行 `clash-verge-cli upgrade --check` 只打印当前是否最新或可用的新版本，`clash-verge-cli upgrade` 执行升级；失败时退出码为 1。两者都不需要拿数据目录的单实例锁，因为不改数据目录。升级后进程仍运行旧版本，用户重新启动 `clash-verge-cli` 后生效，后台运行的内核不受影响。界面里对应“设置 → Verge 高级设置 → 升级程序”，触发 `Action::UpgradeApp`，在后台任务里调 `upgrade(true)`，结果通过状态栏提示显示。
 
 ## 9. 终端界面（`src/tui`）
@@ -1200,13 +1202,13 @@ scripts/vm.sh cargo clippy --all-targets
 scripts/vm.sh cargo build --release
 ```
 
-workspace 里有 203 个测试。它们集中在不依赖内核进程的逻辑上：
+workspace 里有 204 个测试。它们集中在不依赖内核进程的逻辑上：
 
 - `crates/` 里随上游带来的测试：配置渲染、`Draft` 的事务、已选节点的恢复计划、订阅响应的解析、重试和定时任务。
 - `src/` 里的测试：文件快照的恢复、只处理当前 generation 的内核退出、按套接字路径匹配内核进程、设置项到副作用的映射、端口冲突的判断、连接速度的计算、日志等级的筛选、表单的校验、文本按显示宽度的截断等。
-- 这一版新增的：命令行参数的解析、网段的解析和包含关系、局域网设置的读写往返和本机通路、指定监听地址时追加的入站、旧版本 `bind-address` 的沿用、订阅文件的种类和结构检查、编辑器的选择顺序、局域网表单的回填和多选的互斥、`init` 的下载途径、GeoData 文件的查找规则、代理地址显示前去掉账号、无安装凭据时的发行来源和安装目录、升级客户端的代理配置、切换页面后清屏并强制整屏重绘、宽字符消失后强制刷新尾格。二维码的测试用开发依赖 `rqrr` 把画出来的半块字符还原成图像再解码，核对四种画法都能解回原链接。
+- 这一版新增的：命令行参数的解析、网段的解析和包含关系、局域网设置的读写往返和本机通路、指定监听地址时追加的入站、旧版本 `bind-address` 的沿用、订阅文件的种类和结构检查、编辑器的选择顺序、局域网表单的回填和多选的互斥、`init` 的下载途径、GeoData 文件的查找规则、代理地址显示前去掉账号、无安装凭据时的发行来源和安装目录、升级客户端的代理配置、GitHub 令牌的选择、切换页面后清屏并强制整屏重绘、宽字符消失后强制刷新尾格。二维码的测试用开发依赖 `rqrr` 把画出来的半块字符还原成图像再解码，核对四种画法都能解回原链接。
 
-内核的启动、接管、配置重载、升级这些涉及真实进程的流程没有自动化测试。它们是在虚拟机里用真实的 mihomo 内核手动验证的。单实例锁、`update` 和 `init` 子命令、外部编辑器的挂起和恢复、局域网设置对内核监听和验证行为的影响也是这样验证的。`init` 的代理路径用另一个 mihomo 进程当测试代理，从它的连接日志确认下载经过了它。`upgrade` 用隔离目录里的 0.1.0 测试二进制验证了从真实 GitHub Release 下载安装脚本并升级到 0.1.1、写出安装凭据、把二进制复制到别处后拒绝升级，还用本地测试代理确认 `https_proxy` 和 `http_proxy` 都被使用。界面的操作是这样做的：界面跑在 tmux 里，用 `send-keys` 操作、`capture-pane` 读屏，`EDITOR` 指向一个按预设内容改文件的脚本。
+内核的启动、接管、配置重载、升级这些涉及真实进程的流程没有自动化测试。它们是在虚拟机里用真实的 mihomo 内核手动验证的。单实例锁、`update` 和 `init` 子命令、外部编辑器的挂起和恢复、局域网设置对内核监听和验证行为的影响也是这样验证的。`init` 的代理路径用另一个 mihomo 进程当测试代理，从它的连接日志确认下载经过了它。`upgrade` 用隔离目录里的 0.1.0 测试二进制验证了从真实 GitHub Release 下载安装脚本并升级到 0.1.1、写出安装凭据、把二进制复制到别处后拒绝升级，还用本地测试代理确认 `https_proxy` 和 `http_proxy` 都被使用；经额度耗尽的代理确认会给出 403 限流提示，设置 `GITHUB_TOKEN` 后同一代理可以正常查询。界面的操作是这样做的：界面跑在 tmux 里，用 `send-keys` 操作、`capture-pane` 读屏，`EDITOR` 指向一个按预设内容改文件的脚本。
 
 **发布**。发布用 cargo-dist 0.34.0。配置在 `dist-workspace.toml`：目标是 `x86_64-unknown-linux-gnu` 和 `aarch64-unknown-linux-gnu`，安装器只有 shell 脚本，安装到 `~/.local/bin`，托管在 GitHub Releases，`install-updater = false` 不生成单独的更新器（程序用 `axoupdater` 库升级自身，见第 8.10 节）。`Cargo.toml` 里的 `[profile.dist]` 继承 `release`，`repository` 字段给安装脚本提供下载地址。`.github/workflows/release.yml` 由 `dist generate` 生成，不手改；改了配置后重新生成，`dist generate --check` 可以确认两者一致。
 

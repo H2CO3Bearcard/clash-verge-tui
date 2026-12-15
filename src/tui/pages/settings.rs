@@ -241,7 +241,7 @@ impl Row {
                 "查看内核正在使用的完整配置，即订阅经过应用设置、扩展覆写配置和扩展脚本处理后的结果。只读。内容里有节点密码和访问密钥。"
             }
             Self::UpgradeApp => {
-                "从 GitHub 检查 clash-verge-cli 的新版本并在原位置替换当前程序，不需要额外的更新器。当前程序所在目录需要可写，升级后重新启动程序生效。"
+                "从 GitHub 检查 clash-verge-cli 的新版本并在原位置替换当前程序，不需要额外的更新器。当前程序所在目录需要可写，升级后重新启动程序生效。可用 GH_TOKEN 或 GITHUB_TOKEN 提高 GitHub API 限额。"
             }
         }
         .to_owned()
@@ -365,7 +365,7 @@ impl SettingsPage {
                 Confirm::new(
                     "升级程序",
                     &format!(
-                        "当前版本 {}。\n从 GitHub 检查最新版本，有新版本时下载并替换当前程序。\n设置了 https_proxy 等代理环境变量时经代理访问。\n升级完成后需要重新启动 clash-verge-cli 才能生效。",
+                        "当前版本 {}。\n从 GitHub 检查最新版本，有新版本时下载并替换当前程序。\n设置了 https_proxy 等代理环境变量时经代理访问；可用 GH_TOKEN 或 GITHUB_TOKEN 提高 GitHub API 限额。\n升级完成后需要重新启动 clash-verge-cli 才能生效。",
                         env!("CARGO_PKG_VERSION")
                     ),
                     Action::UpgradeApp,
