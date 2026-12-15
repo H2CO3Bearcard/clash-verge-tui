@@ -1,0 +1,12 @@
+[package]
+name = "clash-verge-draft"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+parking_lot = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true
